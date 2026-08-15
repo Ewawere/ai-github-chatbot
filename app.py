@@ -54,19 +54,19 @@ with st.sidebar:
         "LLM API Key",
         value=get_secret("OPENAI_API_KEY"),
         type="password",
-        help="OpenAI-compatible key (OpenAI, xAI, Groq, etc.)",
-        placeholder="sk-...",
+        help="Gemini / OpenAI-compatible API key",
+        placeholder="your-api-key",
     )
     model = st.text_input(
         "Model",
-        value=get_secret("OPENAI_MODEL", "gpt-4o"),
-        help="Examples: gpt-4o, grok-3, llama-3.3-70b, etc.",
+        value=get_secret("OPENAI_MODEL", "gemini-3.7-flash"),
+        help="Current good options: gemini-3.7-flash, gemini-3.6-flash, gemini-3.5-flash",
     )
     base_url = st.text_input(
         "Base URL (optional)",
-        value=get_secret("OPENAI_BASE_URL", ""),
-        help="Leave empty for OpenAI. For xAI use https://api.x.ai/v1",
-        placeholder="https://api.x.ai/v1",
+        value=get_secret("OPENAI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"),
+        help="For Gemini use: https://generativelanguage.googleapis.com/v1beta/openai/",
+        placeholder="https://generativelanguage.googleapis.com/v1beta/openai/",
     )
 
     # Write back to environment so the agent can see them

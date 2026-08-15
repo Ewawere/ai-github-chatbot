@@ -63,8 +63,8 @@ def run_agent(
     Yields intermediate status messages and the final assistant reply.
     """
     client = get_client()
-    # Default to a current strong Gemini model. Override with OPENAI_MODEL secret.
-    model = model or os.getenv("OPENAI_MODEL", "gemini-3.7-flash")
+    # Default to a fast lite model. Override with OPENAI_MODEL secret or sidebar.
+    model = model or os.getenv("OPENAI_MODEL", "gemini-3.5-flash-lite")
 
     # Ensure system prompt is present
     if not messages or messages[0].get("role") != "system":

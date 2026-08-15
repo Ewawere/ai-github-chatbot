@@ -1,69 +1,103 @@
 """
 Streamlit frontend for the AI GitHub Chatbot.
-Clean, modern chat experience.
+Works both locally and on Streamlit Community Cloud.
 """
 
+from __future__ import annotations
+
 import os
-from pathlib import Path
 
 import streamlit as st
 from dotenv import load_dotenv
 
 from agent import run_agent
 
-# Load environment variables
+# Load .env for local development
 load_dotenv()
 
 st.set_page_config(
     page_title="AI GitHub Chatbot",
     page_icon="🤖",
     layout="centered",
+    initial_sidebar_state="expanded",
 )
 
 st.title("🤖 AI GitHub Chatbot")
 st.caption("Grok-inspired • Excellent at coding • Full GitHub powers")
 
-# Sidebar for configuration
+
+def get_secret(key: str, default: str = "") -> str:
+    """Get value from environment or Streamlit secrets."""
+    # Prefer environment variable (local .env or system)
+    value = os.getenv(key)
+    if value:
+        return value
+    # Fall back to Streamlit secrets (used on Streamlit Community Cloud)
+    try:
+        return st.secrets.get(key, default)
+    except Exception:
+        return default
+
+
+# Sidebar configuration
 with st.sidebar:
-    st.header("Configuration")
+    st.header("⚡ Configuration")
 
     github_token = st.text_input(
         "GitHub Token",
-        value=os.getenv("GITHUB_TOKEN", ""),
+        value=get_secret("GITHUB_TOKEN"),
         type="password",
         help="Personal Access Token with `repo` scope",
+        placeholder="ghp_...",
     )
     openai_key = st.text_input(
         "LLM API Key",
-        value=os.getenv("OPENAI_API_KEY", ""),
+        value=get_secret("OPENAI_API_KEY"),
         type="password",
-        help="OpenAI or compatible provider key",
+        help="OpenAI-compatible key (OpenAI, xAI, Groq, etc.)",
+        placeholder="sk-...",
     )
     model = st.text_input(
         "Model",
-        value=os.getenv("OPENAI_MODEL", "gpt-4o"),
-        help="e.g. gpt-4o, grok-beta, claude-3-5-sonnet, etc.",
+        value=get_secret("OPENAI_MODEL", "gpt-4o"),
+        help="Examples: gpt-4o, grok-3, llama-3.3-70b, etc.",
+    )
+    base_url = st.text_input(
+        "Base URL (optional)",
+        value=get_secret("OPENAI_BASE_URL", ""),
+        help="Leave empty for OpenAI. For xAI use https://api.x.ai/v1",
+        placeholder="https://api.x.ai/v1",
     )
 
+    # Write back to environment so the agent can see them
     if github_token:
         os.environ["GITHUB_TOKEN"] = github_token
     if openai_key:
         os.environ["OPENAI_API_KEY"] = openai_key
     if model:
         os.environ["OPENAI_MODEL"] = model
+    if base_url:
+        os.environ["OPENAI_BASE_URL"] = base_url
+    elif "OPENAI_BASE_URL" in os.environ:
+        del os.environ["OPENAI_BASE_URL"]
 
     st.markdown("---")
     st.markdown(
-        "**Tips**\n"
-        "- Ask me to create a new repo\n"
-        "- Tell me to write code and commit it\n"
-        "- Request branches, PRs, or issues\n"
-        "- I can read existing files too"
+        "**What I can do**\n"
+        "- Create new repositories\n"
+        "- Write & commit excellent code\n"
+        "- Create branches & pull requests\n"
+        "- Open issues\n"
+        "- Read existing files\n"
+        "- List branches and contents"
     )
 
-    if st.button("Clear conversation", type="secondary"):
+    st.markdown("---")
+    if st.button("🗑️ Clear conversation", use_container_width=True):
         st.session_state.messages = []
         st.rerun()
+
+    st.caption("Tokens stay on this machine / Streamlit Cloud secrets.")
 
 # Initialize chat history
 if "messages" not in st.session_state:
@@ -71,37 +105,37 @@ if "messages" not in st.session_state:
 
 # Display previous messages
 for msg in st.session_state.messages:
-    role = msg["role"]
-    if role == "user":
+    if msg["role"] == "user":
         with st.chat_message("user"):
             st.markdown(msg["content"])
-    elif role == "assistant" and msg.get("content"):
+    elif msg["role"] == "assistant" and msg.get("content"):
         with st.chat_message("assistant"):
             st.markdown(msg["content"])
 
 # Chat input
-if prompt := st.chat_input("Ask me to code or manage your GitHub..."):
-    # Show user message
+if prompt := st.chat_input("Ask me to code or manage your GitHub repos..."):
     st.session_state.messages.append({"role": "user", "content": prompt})
+
     with st.chat_message("user"):
         st.markdown(prompt)
 
-    # Check configuration
+    # Validate configuration
     if not os.getenv("GITHUB_TOKEN") or not os.getenv("OPENAI_API_KEY"):
         with st.chat_message("assistant"):
             st.error(
-                "Please set both **GitHub Token** and **LLM API Key** in the sidebar before chatting."
+                "Please set both **GitHub Token** and **LLM API Key** "
+                "in the sidebar (or as Streamlit secrets) before chatting."
             )
         st.stop()
 
-    # Run the agent
     with st.chat_message("assistant"):
-        status_placeholder = st.empty()
+        status = st.status("Thinking...", expanded=True)
         response_placeholder = st.empty()
 
         full_response = ""
+
         try:
-            # Convert session messages into the format the agent expects
+            # Build conversation for the agent (only user + assistant messages)
             agent_messages = [
                 {"role": m["role"], "content": m["content"]}
                 for m in st.session_state.messages
@@ -109,26 +143,26 @@ if prompt := st.chat_input("Ask me to code or manage your GitHub..."):
             ]
 
             for update in run_agent(agent_messages):
-                if update.startswith("🔧") or update.startswith("✅") or update.startswith("❌"):
-                    status_placeholder.info(update)
+                if update.startswith(("🔧", "✅", "❌")):
+                    status.write(update)
                 else:
                     full_response = update
                     response_placeholder.markdown(full_response)
 
-            status_placeholder.empty()
+            status.update(label="Done", state="complete", expanded=False)
 
-            if full_response:
-                st.session_state.messages.append(
-                    {"role": "assistant", "content": full_response}
-                )
-            else:
-                st.session_state.messages.append(
-                    {"role": "assistant", "content": "(No response generated)"}
-                )
+            if not full_response:
+                full_response = "(No response generated)"
+                response_placeholder.markdown(full_response)
+
+            st.session_state.messages.append(
+                {"role": "assistant", "content": full_response}
+            )
 
         except Exception as e:
-            status_placeholder.empty()
-            st.error(f"Error: {e}")
+            status.update(label="Error", state="error")
+            error_msg = f"Something went wrong: `{e}`"
+            response_placeholder.error(error_msg)
             st.session_state.messages.append(
-                {"role": "assistant", "content": f"Sorry, something went wrong: {e}"}
+                {"role": "assistant", "content": error_msg}
             )

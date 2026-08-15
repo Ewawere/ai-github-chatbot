@@ -28,15 +28,23 @@ st.caption("Grok-inspired • Excellent at coding • Full GitHub powers")
 
 def get_secret(key: str, default: str = "") -> str:
     """Get value from environment or Streamlit secrets."""
-    # Prefer environment variable (local .env or system)
     value = os.getenv(key)
     if value:
         return value
-    # Fall back to Streamlit secrets (used on Streamlit Community Cloud)
     try:
         return st.secrets.get(key, default)
     except Exception:
         return default
+
+
+# Recommended models (newest first)
+MODEL_OPTIONS = [
+    "gemini-3.7-flash",          # Best quality (slower)
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",     # Fast + good balance
+    "gemini-3.1-flash-lite",     # Fastest / cheapest
+]
 
 
 # Sidebar configuration
@@ -57,19 +65,31 @@ with st.sidebar:
         help="Gemini / OpenAI-compatible API key",
         placeholder="your-api-key",
     )
-    model = st.text_input(
+
+    # Model selector
+    current_model = get_secret("OPENAI_MODEL", "gemini-3.5-flash-lite")
+    try:
+        default_index = MODEL_OPTIONS.index(current_model)
+    except ValueError:
+        default_index = 3  # fallback to flash-lite
+
+    model = st.selectbox(
         "Model",
-        value=get_secret("OPENAI_MODEL", "gemini-3.7-flash"),
-        help="Current good options: gemini-3.7-flash, gemini-3.6-flash, gemini-3.5-flash",
-    )
-    base_url = st.text_input(
-        "Base URL (optional)",
-        value=get_secret("OPENAI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"),
-        help="For Gemini use: https://generativelanguage.googleapis.com/v1beta/openai/",
-        placeholder="https://generativelanguage.googleapis.com/v1beta/openai/",
+        options=MODEL_OPTIONS,
+        index=default_index,
+        help="Lite models are much faster. Full Flash models are smarter but slower.",
     )
 
-    # Write back to environment so the agent can see them
+    base_url = st.text_input(
+        "Base URL",
+        value=get_secret(
+            "OPENAI_BASE_URL",
+            "https://generativelanguage.googleapis.com/v1beta/openai/",
+        ),
+        help="For Gemini keep this value",
+    )
+
+    # Write values to environment so the agent can read them
     if github_token:
         os.environ["GITHUB_TOKEN"] = github_token
     if openai_key:
@@ -80,6 +100,13 @@ with st.sidebar:
         os.environ["OPENAI_BASE_URL"] = base_url
     elif "OPENAI_BASE_URL" in os.environ:
         del os.environ["OPENAI_BASE_URL"]
+
+    st.markdown("---")
+    st.markdown(
+        "**Speed tip**\n"
+        "- Use `gemini-3.5-flash-lite` or `gemini-3.1-flash-lite` for fast replies\n"
+        "- Use `gemini-3.7-flash` when you need maximum quality"
+    )
 
     st.markdown("---")
     st.markdown(
@@ -119,7 +146,6 @@ if prompt := st.chat_input("Ask me to code or manage your GitHub repos..."):
     with st.chat_message("user"):
         st.markdown(prompt)
 
-    # Validate configuration
     if not os.getenv("GITHUB_TOKEN") or not os.getenv("OPENAI_API_KEY"):
         with st.chat_message("assistant"):
             st.error(
@@ -135,7 +161,6 @@ if prompt := st.chat_input("Ask me to code or manage your GitHub repos..."):
         full_response = ""
 
         try:
-            # Build conversation for the agent (only user + assistant messages)
             agent_messages = [
                 {"role": m["role"], "content": m["content"]}
                 for m in st.session_state.messages

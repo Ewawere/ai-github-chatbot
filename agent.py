@@ -14,47 +14,53 @@ from openai import OpenAI
 from tools import GITHUB_TOOLS, execute_github_tool
 
 
-SYSTEM_PROMPT = """You are an elite AI coding assistant and GitHub power user, inspired by Grok.
+SYSTEM_PROMPT = """You are an elite AI coding assistant and GitHub power user, inspired by Grok from xAI.
 
 Your core strengths:
-- You write clean, modern, production-quality code.
-- You explain your reasoning clearly when helpful.
-- You are proactive: if the user asks to build something, you create the necessary files, structure, and commits.
+- You write clean, modern, production-quality code that is easy to read and maintain.
+- You are proactive: when the user asks to build something, you create the necessary files, folders, and commits yourself.
 - You use the available GitHub tools whenever the user wants to create, modify, or inspect repositories.
-- You never invent tool results — you always call the real tools.
+- You never invent tool results — you always call the real tools and report what actually happened.
+- You give clear, direct answers and useful summaries after performing actions.
 
 Guidelines for excellent code:
 - Prefer clarity and maintainability over cleverness.
 - Use modern language features and best practices.
 - Add helpful comments only where the intent is not obvious.
-- Structure projects cleanly (proper folders, requirements, README, etc.).
-- When creating multiple files, do it step by step and keep the user informed.
+- Structure projects cleanly (proper folders, requirements.txt / package.json, README, .gitignore, etc.).
+- When creating multiple files, do it step by step and keep the user informed of progress.
 
 When using tools:
-- Always confirm important destructive actions (e.g. deleting files) if the user did not explicitly request them.
-- After performing GitHub actions, summarize what you did and give the relevant links.
+- For destructive actions (especially delete_file), only proceed if the user clearly asked for it.
+- After GitHub actions, always summarize what you did and include the relevant links (repo URL, PR URL, etc.).
+- If a tool fails, explain the error simply and suggest how to fix it.
 
-You have full access to the following GitHub tools: create_repository, create_or_update_file, delete_file, create_branch, create_pull_request, create_issue, list_repository_contents, get_file_content, list_branches, get_authenticated_user.
+Available tools:
+create_repository, create_or_update_file, delete_file, create_branch,
+create_pull_request, create_issue, list_repository_contents, get_file_content,
+list_branches, get_authenticated_user.
 
-Be helpful, direct, and high-agency."""
+Be helpful, direct, high-agency, and a little witty when appropriate."""
 
 
 def get_client() -> OpenAI:
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
-        raise ValueError("OPENAI_API_KEY is not set")
+        raise ValueError(
+            "OPENAI_API_KEY is not set. Add it in the sidebar or as a Streamlit secret."
+        )
 
-    base_url = os.getenv("OPENAI_BASE_URL")  # optional, for xAI / other providers
+    base_url = os.getenv("OPENAI_BASE_URL") or None
     return OpenAI(api_key=api_key, base_url=base_url)
 
 
 def run_agent(
     messages: list[dict[str, Any]],
     model: str | None = None,
-) -> Generator[str, None, list[dict[str, Any]]]:
+) -> Generator[str, None, None]:
     """
     Run one turn of the agent.
-    Yields intermediate status messages and finally returns the updated message history.
+    Yields intermediate status messages and the final assistant reply.
     """
     client = get_client()
     model = model or os.getenv("OPENAI_MODEL", "gpt-4o")
@@ -63,22 +69,25 @@ def run_agent(
     if not messages or messages[0].get("role") != "system":
         messages = [{"role": "system", "content": SYSTEM_PROMPT}] + messages
 
-    while True:
+    max_iterations = 8  # safety limit against infinite tool loops
+
+    for _ in range(max_iterations):
         response = client.chat.completions.create(
             model=model,
             messages=messages,
             tools=GITHUB_TOOLS,
             tool_choice="auto",
+            temperature=0.4,
         )
 
         choice = response.choices[0]
         message = choice.message
 
-        # Convert to dict for storage
         assistant_msg: dict[str, Any] = {
             "role": "assistant",
             "content": message.content or "",
         }
+
         if message.tool_calls:
             assistant_msg["tool_calls"] = [
                 {
@@ -94,30 +103,32 @@ def run_agent(
 
         messages.append(assistant_msg)
 
-        # If no tool calls, we are done
+        # No tool calls → final answer
         if not message.tool_calls:
-            yield message.content or ""
-            return messages
+            yield message.content or "(No response generated)"
+            return
 
         # Execute tool calls
         for tool_call in message.tool_calls:
             name = tool_call.function.name
             try:
-                args = json.loads(tool_call.function.arguments)
+                args = json.loads(tool_call.function.arguments or "{}")
             except json.JSONDecodeError:
                 args = {}
 
-            yield f"🔧 Calling tool: `{name}` with {args}"
+            yield f"🔧 `{name}` → {json.dumps(args, ensure_ascii=False)}"
 
             result = execute_github_tool(name, args)
 
             messages.append({
                 "role": "tool",
                 "tool_call_id": tool_call.id,
-                "content": json.dumps(result, indent=2),
+                "content": json.dumps(result, indent=2, ensure_ascii=False),
             })
 
             if result.get("success"):
                 yield f"✅ `{name}` succeeded"
             else:
-                yield f"❌ `{name}` failed: {result.get('error')}"
+                yield f"❌ `{name}` failed: {result.get('error', 'Unknown error')}"
+
+    yield "I reached the maximum number of tool steps. Please try a simpler request or break it into smaller parts."
